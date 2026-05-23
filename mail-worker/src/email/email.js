@@ -11,6 +11,7 @@ import roleService from '../service/role-service';
 import userService from '../service/user-service';
 import telegramService from '../service/telegram-service';
 import aiService from '../service/ai-service';
+import { emailListIncludes, normalizeEmailAddress, parseEmailList } from '../utils/email-list-utils';
 
 export async function email(message, env, ctx) {
 
@@ -24,6 +25,7 @@ export async function email(message, env, ctx) {
 			forwardEmail,
 			ruleEmail,
 			ruleType,
+			resendTokens,
 			r2Domain,
 			noRecipient,
 			blackSubject,
@@ -149,9 +151,9 @@ export async function email(message, env, ctx) {
 
 		if (ruleType === settingConst.ruleType.RULE) {
 
-			const emails = ruleEmail.split(',');
+			const ruleMatched = emailListIncludes(ruleEmail, message.to) || emailListIncludes(ruleEmail, account?.email);
 
-			if (!emails.includes(message.to)) {
+			if (!ruleMatched) {
 				return;
 			}
 
@@ -165,15 +167,11 @@ export async function email(message, env, ctx) {
 		//转发到其他邮箱
 		if (forwardStatus === settingConst.forwardStatus.OPEN && forwardEmail) {
 
-			const emails = forwardEmail.split(',');
+			const emails = parseEmailList(forwardEmail);
 
-			await Promise.all(emails.map(async email => {
+			await Promise.all(emails.map(async forwardTo => {
 
-				try {
-					await message.forward(email);
-				} catch (e) {
-					console.error(`转发邮箱 ${email} 失败：`, e);
-				}
+				await forwardToEmail({ env }, message, emailRow, email, attachments, forwardTo, message.to, resendTokens);
 
 			}));
 
@@ -183,6 +181,139 @@ export async function email(message, env, ctx) {
 		console.error('邮件接收异常: ', e);
 		throw e
 	}
+}
+
+async function forwardToEmail(c, message, emailRow, parsedEmail, attachments, forwardTo, fromEmail, resendTokens) {
+
+	if (await copyToInternalAccount(c, emailRow, attachments, forwardTo, fromEmail)) {
+		return;
+	}
+
+	try {
+		if (message.canBeForwarded === false) {
+			throw new Error('Message cannot be forwarded by Cloudflare Email Routing');
+		}
+		await message.forward(forwardTo);
+		return;
+	} catch (e) {
+		console.error(`转发邮箱 ${forwardTo} 失败：`, e);
+	}
+
+	try {
+		await sendForwardCopy(c, parsedEmail, attachments, forwardTo, fromEmail, resendTokens);
+	} catch (e) {
+		console.error(`转发邮箱 ${forwardTo} 备用发送失败：`, e);
+	}
+
+}
+
+async function copyToInternalAccount(c, sourceEmail, attachments, forwardTo, originalTo) {
+
+	if (normalizeEmailAddress(forwardTo) === normalizeEmailAddress(originalTo)) {
+		return true;
+	}
+
+	const targetAccount = await resolveInternalForwardAccount(c, forwardTo);
+
+	if (!targetAccount) {
+		return false;
+	}
+
+	const targetUser = await userService.selectByIdIncludeDel(c, targetAccount.userId);
+
+	if (!targetUser || targetUser.isDel === isDel.DELETE) {
+		console.error(`站内转发目标 ${forwardTo} 所属用户不存在或已删除`);
+		return;
+	}
+
+	const emailCopy = {
+		toEmail: targetAccount.email,
+		toName: targetAccount.name || emailUtils.getName(targetAccount.email),
+		sendEmail: sourceEmail.sendEmail,
+		name: sourceEmail.name,
+		subject: sourceEmail.subject,
+		code: sourceEmail.code,
+		content: sourceEmail.content,
+		text: sourceEmail.text,
+		cc: sourceEmail.cc,
+		bcc: sourceEmail.bcc,
+		recipient: sourceEmail.recipient,
+		inReplyTo: sourceEmail.inReplyTo,
+		relation: sourceEmail.relation,
+		messageId: sourceEmail.messageId,
+		userId: targetAccount.userId,
+		accountId: targetAccount.accountId,
+		isDel: isDel.NORMAL,
+		status: emailConst.status.RECEIVE
+	};
+
+	const copiedEmail = await emailService.receive(c, emailCopy, [], '');
+	await attService.copyAtt(c, attachments, targetAccount.userId, targetAccount.accountId, copiedEmail.emailId);
+	return true;
+}
+
+async function resolveInternalForwardAccount(c, forwardTo) {
+
+	const targetAccount = await accountService.selectByEmailIncludeDel(c, forwardTo);
+
+	if (targetAccount?.isDel === isDel.NORMAL) {
+		return targetAccount;
+	}
+
+	if (targetAccount?.isDel === isDel.DELETE) {
+		console.error(`站内转发目标 ${forwardTo} 已删除`);
+		return null;
+	}
+
+	const targetUser = await userService.selectByEmailIncludeDel(c, forwardTo);
+
+	if (!targetUser) {
+		return null;
+	}
+
+	if (targetUser.isDel === isDel.DELETE) {
+		console.error(`站内转发目标 ${forwardTo} 不存在或已删除`);
+		return null;
+	}
+
+	await accountService.insert(c, {
+		email: targetUser.email,
+		name: emailUtils.getName(targetUser.email),
+		userId: targetUser.userId
+	});
+
+	return await accountService.selectByEmailIncludeDel(c, targetUser.email);
+}
+
+async function sendForwardCopy(c, email, attachments, forwardTo, fromEmail, resendTokens) {
+
+	const accountEmail = fromEmail || email.to?.[0]?.address || c.env.admin;
+	const domain = emailUtils.getDomain(accountEmail);
+	const resendToken = resendTokens?.[domain];
+
+	const params = {
+		name: emailUtils.getName(accountEmail),
+		accountEmail,
+		receiveEmail: [forwardTo],
+		subject: email.subject || '',
+		text: email.text || '',
+		html: email.html || '',
+		attachments,
+		sendType: 'forward'
+	};
+
+	if (c.env.email) {
+		await emailService.sendByCloudflareEmail(c, params);
+		return;
+	}
+
+	if (resendToken) {
+		await emailService.sendByResend(resendToken, params);
+		return;
+	}
+
+	throw new Error('No fallback email provider configured');
+
 }
 
 function checkBlock(blackSubjectStr, blackContentStr, blackFromStr, email) {
