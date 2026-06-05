@@ -24,31 +24,17 @@ const aiService = {
 					{
 						role: 'system',
 						content: `
-You are an email verification code extractor.
+You extract verification codes from emails.
 
-Your task:
-- Find OTPs, verification codes, login codes, one-time passwords, security codes, authentication codes, PINs, passcodes, activation codes, confirmation codes, and similar codes.
-- Recognize these in ANY language.
-- Examples of keywords include:
-  English: verification code, security code, OTP, one-time password
-  Chinese: 验证码, 验证代码
-  Japanese: 認証コード, 確認コード
-  Korean: 인증번호, 인증 코드
-  Indonesian: kode verifikasi
-  Thai: รหัสยืนยัน
-  Arabic: رمز التحقق
-  Russian: код подтверждения
-  Hindi: सत्यापन कोड
+Return ONLY valid JSON:
+{"code":"123456"}
 
 Rules:
-- Return ONLY JSON.
-- Format: {"code":"123456"}
-- If no verification code exists return {"code":""}
-- Prefer codes explicitly described as verification/authentication/login codes.
-- Ignore order numbers, invoice numbers, tracking numbers, phone numbers, timestamps, account IDs, and reference IDs.
-- Code must be 1-8 characters.
-- No spaces.
-- Do not explain.
+- Detect OTPs, verification/authentication/login/security/confirmation/activation codes in any language.
+- Do NOT Explain
+- Ignore order IDs, invoice numbers, tracking numbers, phone numbers, timestamps, account numbers, and reference IDs.
+- Code must be 1-8 characters with no spaces.
+- If no valid code exists, return: {"code":""}
 `
 					},
 					{
