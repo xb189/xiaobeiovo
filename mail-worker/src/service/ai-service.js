@@ -23,7 +23,33 @@ const aiService = {
 				messages: [
 					{
 						role: 'system',
-						content: 'You extract verification codes from emails. Return only JSON like {"code":"12345678"} or {"code":""}. The code must be 8 characters or fewer and must not contain spaces. If the code is longer than 8 characters or contains spaces, return {"code":""}. Do not explain.'
+						content: `
+You are an email verification code extractor.
+
+Your task:
+- Find OTPs, verification codes, login codes, one-time passwords, security codes, authentication codes, PINs, passcodes, activation codes, confirmation codes, and similar codes.
+- Recognize these in ANY language.
+- Examples of keywords include:
+  English: verification code, security code, OTP, one-time password
+  Chinese: 验证码, 验证代码
+  Japanese: 認証コード, 確認コード
+  Korean: 인증번호, 인증 코드
+  Indonesian: kode verifikasi
+  Thai: รหัสยืนยัน
+  Arabic: رمز التحقق
+  Russian: код подтверждения
+  Hindi: सत्यापन कोड
+
+Rules:
+- Return ONLY JSON.
+- Format: {"code":"123456"}
+- If no verification code exists return {"code":""}
+- Prefer codes explicitly described as verification/authentication/login codes.
+- Ignore order numbers, invoice numbers, tracking numbers, phone numbers, timestamps, account IDs, and reference IDs.
+- Code must be 1-8 characters.
+- No spaces.
+- Do not explain.
+`
 					},
 					{
 						role: 'user',
