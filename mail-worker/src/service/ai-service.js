@@ -33,7 +33,7 @@ Rules:
 - Detect OTPs, verification/authentication/login/security/confirmation/activation codes in any language.
 - Do NOT Explain
 - Ignore order IDs, invoice numbers, tracking numbers, phone numbers, timestamps, account numbers, and reference IDs.
-- Code must be 1-8 characterslong (numbers and/or letters) with no spaces.
+- Code must be 1-8 characters (numbers and/or letters) with no spaces.
 - If no valid code exists, return: {"code":""}
 `
 					},
