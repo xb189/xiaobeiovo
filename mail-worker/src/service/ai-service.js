@@ -1,209 +1,308 @@
 import emailUtils from '../utils/email-utils';
 import { settingConst } from '../const/entity-const';
 
+const OTP_KEYWORDS = [
+        'otp',
+        'one-time password',
+        'one time password',
+        'verification code',
+        'verify code',
+        'verification number',
+        'security code',
+        'security number',
+        'login code',
+        'signin code',
+        'sign-in code',
+        'authentication code',
+        'auth code',
+        'auth number',
+        'confirmation code',
+        'confirm code',
+        'activation code',
+        'activate code',
+        'access code',
+        'passcode',
+        'pin',
+        'pin code',
+        '2fa code',
+        'mfa code',
+
+        '验证码',
+        '驗證碼',
+        '認証コード',
+        '確認コード',
+        '인증번호',
+        '인증 코드',
+        'kode verifikasi',
+        'kode otp',
+        'รหัสยืนยัน',
+        'รหัสตรวจสอบ',
+        'رمز التحقق',
+        'كود التحقق',
+        'رمز التأكيد',
+        'код подтверждения',
+        'код проверки',
+        'کد تایید'
+];
+
+const ADDRESS_HINTS = [
+        'street',
+        'st.',
+        'st ',
+        'road',
+        'rd.',
+        'rd ',
+        'avenue',
+        'ave.',
+        'ave ',
+        'blvd',
+        'boulevard',
+        'lane',
+        'ln.',
+        'ln ',
+        'drive',
+        'dr.',
+        'dr ',
+        'suite',
+        'ste.',
+        'apt',
+        'apartment',
+        'po box',
+        'p.o. box',
+        'postal',
+        'zip',
+        'kode pos'
+];
+
 const aiService = {
-	extractCandidates(text) {
-		const matches = new Set();
+        normalizeText(text) {
+                return String(text || '')
+                        .replace(/\u00a0/g, ' ')
+                        .replace(/\s+/g, ' ')
+                        .trim();
+        },
 
-		const patterns = [
-			/\b\d{4,8}\b/g,
-			/\b(?=.*\d)[A-Z0-9]{4,8}\b/gi
-		];
+        isOtpKeywordLine(line) {
+                const lower = line.toLowerCase();
+                return OTP_KEYWORDS.some(keyword => lower.includes(keyword.toLowerCase()));
+        },
 
-		for (const pattern of patterns) {
-			const found = text.match(pattern) || [];
-			found.forEach(code => matches.add(code));
-		}
+        isAddressLikeLine(line) {
+                const lower = line.toLowerCase();
+                return ADDRESS_HINTS.some(hint => lower.includes(hint));
+        },
 
-		return [...matches].slice(0, 20);
-	},
+        extractCandidates(text) {
+                const matches = new Set();
+                const lines = String(text || '')
+                        .split(/\r?\n/)
+                        .map(line => line.trim())
+                        .filter(Boolean);
 
-	async extractCode(c, email, options = {}) {
-		if (!this.shouldExtractCode(options.aiCode, options.aiCodeFilter, email)) {
-			return '';
-		}
+                const patterns = [
+                        /\b\d{4,8}\b/g,
+                        /\b(?=.*\d)[A-Z0-9]{4,8}\b/gi
+                ];
 
-		const ai = c.env.ai;
+                for (const line of lines) {
+                        const lower = line.toLowerCase();
 
-		try {
-			const subject = email.subject || '';
-			const fromEmail = email.from?.address || '';
-			const fromName = email.from?.name || '';
+                        // Skip obvious address / postal lines unless they also look like OTP text
+                        if (this.isAddressLikeLine(line) && !this.isOtpKeywordLine(line)) {
+                                continue;
+                        }
 
-			const text = emailUtils.formatText(email.text || '');
-			const htmlText = emailUtils.htmlToText(email.html || '');
-			const body = (htmlText || text)
-				.replace(/\s+/g, ' ')
-				.slice(0, 6000);
+                        for (const pattern of patterns) {
+                                const found = line.match(pattern) || [];
+                                for (const token of found) {
+                                        const code = token.trim();
+                                        if (code.length >= 4 && code.length <= 8 && !/\s/.test(code)) {
+                                                matches.add(code);
+                                        }
+                                }
+                        }
 
-			if (!subject && !body) {
-				return '';
-			}
+                        // Extra guard: if the line has an OTP keyword, keep all candidates from it
+                        // Otherwise, a plain number line is only kept if it is not address-like.
+                        void lower;
+                }
 
-			const searchText = `${subject}\n${body}`;
-			const candidates = this.extractCandidates(searchText);
+                return [...matches].slice(0, 20);
+        },
 
-			const lowerText = searchText.toLowerCase();
+        extractRelevantText(searchText) {
+                const lines = String(searchText || '')
+                        .split(/\r?\n/)
+                        .map(line => line.trim())
+                        .filter(Boolean);
 
-			const otpKeywords = [
-				'otp',
-				'one-time password',
-				'one time password',
-				'verification code',
-				'verify code',
-				'verification number',
-				'security code',
-				'security number',
-				'login code',
-				'signin code',
-				'sign-in code',
-				'authentication code',
-				'auth code',
-				'auth number',
-				'confirmation code',
-				'confirm code',
-				'activation code',
-				'activate code',
-				'access code',
-				'passcode',
-				'pin',
-				'pin code',
-				'2fa code',
-				'mfa code',
+                const relevant = [];
 
-				'验证码',
-				'驗證碼',
-				'認証コード',
-				'確認コード',
-				'인증번호',
-				'인증 코드',
-				'코드',
-				'kode verifikasi',
-				'kode otp',
-				'รหัสยืนยัน',
-				'รหัสตรวจสอบ',
-				'رمز التحقق',
-				'كود التحقق',
-				'رمز التأكيد',
-				'код подтверждения',
-				'код проверки',
-				'کد تایید'
-			];
+                for (const line of lines) {
+                        const hasKeyword = this.isOtpKeywordLine(line);
+                        const hasCodeLikeText = /\b\d{4,8}\b/.test(line) || /\b(?=.*\d)[A-Z0-9]{4,8}\b/i.test(line);
 
-			// Skip AI if extremely obvious
-			if (
-				candidates.length === 1 &&
-				otpKeywords.some(keyword => lowerText.includes(keyword.toLowerCase()))
-			) {
-				return candidates[0];
-			}
+                        if (hasKeyword || (hasCodeLikeText && !this.isAddressLikeLine(line))) {
+                                relevant.push(line);
+                        }
+                }
 
-			const result = await ai.run(
-				c.env.ai_model || '@cf/meta/llama-3.1-8b-instruct',
-				{
-					messages: [
-						{
-							role: 'system',
-							content: `
+                return relevant.join('\n').slice(0, 4000);
+        },
+
+        parseJsonResponse(content) {
+                const raw = String(content || '').trim();
+
+                // Remove fenced code blocks if the model adds them.
+                const unfenced = raw
+                        .replace(/^```(?:json)?\s*/i, '')
+                        .replace(/```$/i, '')
+                        .trim();
+
+                try {
+                        return JSON.parse(unfenced);
+                } catch {
+                        const match = unfenced.match(/\{[\s\S]*\}/);
+                        if (!match) return null;
+                        try {
+                                return JSON.parse(match[0]);
+                        } catch {
+                                return null;
+                        }
+                }
+        },
+
+        async extractCode(c, email, options = {}) {
+                if (!this.shouldExtractCode(options.aiCode, options.aiCodeFilter, email)) {
+                        return '';
+                }
+
+                const ai = c.env.ai;
+
+                try {
+                        const subject = this.normalizeText(email.subject || '');
+                        const fromEmail = this.normalizeText(email.from?.address || '');
+                        const fromName = this.normalizeText(email.from?.name || '');
+
+                        const text = emailUtils.formatText(email.text || '');
+                        const htmlText = emailUtils.htmlToText(email.html || '');
+                        const body = this.normalizeText(htmlText || text).slice(0, 6000);
+
+                        if (!subject && !body) {
+                                return '';
+                        }
+
+                        const searchText = `${subject}\n${body}`;
+                        const relevantText = this.extractRelevantText(searchText);
+                        const candidates = this.extractCandidates(relevantText.length ? relevantText : searchText);
+
+                        const lowerText = searchText.toLowerCase();
+                        const hasOtpKeyword = OTP_KEYWORDS.some(keyword =>
+                                lowerText.includes(keyword.toLowerCase())
+                        );
+
+                        // Fast path: obvious OTP email with exactly one strong candidate.
+                        if (hasOtpKeyword && candidates.length === 1) {
+                                return candidates[0];
+                        }
+
+                        // If there are no candidates and no OTP wording, skip AI entirely.
+                        if (!candidates.length && !hasOtpKeyword) {
+                                return '';
+                        }
+
+                        const candidateMap = new Map(
+                                candidates.map(code => [code.toLowerCase(), code])
+                        );
+
+                        const result = await ai.run(
+                                c.env.ai_model || '@cf/meta/llama-3.1-8b-instruct',
+                                {
+                                        messages: [
+                                                {
+                                                        role: 'system',
+                                                        content: `
 You extract verification codes from emails.
 
-Return ONLY valid JSON:
+Return ONLY JSON in this exact format:
 {"code":"123456"}
 
 Rules:
-- Detect OTPs, verification/authentication/login/security/confirmation/activation codes in any language.
-- Use the provided candidate codes when possible.
-- Prefer codes mentioned near verification or authentication related text.
-- Ignore order IDs, invoice numbers, tracking numbers, phone numbers, timestamps, account numbers, reference IDs and similar identifiers.
-- Code must be 1-8 characters (numbers and/or letters) with no spaces.
-- If no valid code exists, return: {"code":""}
-- Do NOT explain.
-`
-						},
-						{
-							role: 'user',
-							content: `
+- Choose ONLY from the provided candidate codes.
+- Prefer codes explicitly tied to verification, login, authentication, security, confirmation, or activation.
+- Ignore addresses, ZIP/postal codes, order numbers, invoice numbers, tracking numbers, phone numbers, timestamps, account numbers, and reference IDs.
+- If no candidate is clearly a verification code, return {"code":""}.
+- Do not explain.
+`.trim()
+                                                },
+                                                {
+                                                        role: 'user',
+                                                        content: `
 Sender Name: ${fromName}
 Sender Email: ${fromEmail}
 
 Candidate Codes:
 ${candidates.length ? candidates.join(', ') : '(none)'}
 
-Subject:
-${subject}
+Relevant Text:
+${relevantText || searchText}
+`.trim()
+                                                }
+                                        ],
+                                        temperature: 0,
+                                        max_tokens: 32
+                                }
+                        );
 
-Body:
-${body}
-`
-						}
-					],
-					temperature: 0,
-					max_tokens: 32
-				}
-			);
+                        const content =
+                                typeof result === 'string'
+                                        ? result
+                                        : result?.response || '';
 
-			const content =
-				typeof result === 'string'
-					? result
-					: result?.response || '';
+                        const json = this.parseJsonResponse(content);
+                        if (!json || typeof json.code !== 'string') {
+                                return '';
+                        }
 
-			const json = JSON.parse(content);
+                        const code = json.code.trim();
+                        if (!code || code.length > 8 || /\s/.test(code)) {
+                                return '';
+                        }
 
-			if (typeof json.code !== 'string') {
-				return '';
-			}
+                        // Hard stop: only accept a returned candidate.
+                        const matched = candidateMap.get(code.toLowerCase());
+                        if (!matched) {
+                                return '';
+                        }
 
-			if (
-				json.code.length > 8 ||
-				/\s/.test(json.code)
-			) {
-				return '';
-			}
+                        return matched;
+                } catch (e) {
+                        console.error('验证码提取失败: ', e);
+                        return '';
+                }
+        },
 
-			// Prevent hallucinated codes
-			if (
-				json.code &&
-				candidates.length > 0 &&
-				!candidates.includes(json.code)
-			) {
-				return '';
-			}
+        shouldExtractCode(aiCode, aiCodeFilterStr, email) {
+                if (aiCode !== settingConst.aiCode.OPEN) {
+                        return false;
+                }
 
-			return json.code;
-		} catch (e) {
-			console.error('验证码提取失败: ', e);
-			return '';
-		}
-	},
+                const filterList = aiCodeFilterStr
+                        ? aiCodeFilterStr
+                                .split(',')
+                                .map(item => item.trim().toLowerCase())
+                                .filter(Boolean)
+                        : [];
 
-	shouldExtractCode(aiCode, aiCodeFilterStr, email) {
-		if (aiCode !== settingConst.aiCode.OPEN) {
-			return false;
-		}
+                if (filterList.length === 0) {
+                        return true;
+                }
 
-		const filterList = aiCodeFilterStr
-			? aiCodeFilterStr
-					.split(',')
-					.map(item => item.trim().toLowerCase())
-					.filter(Boolean)
-			: [];
+                const fromEmail = (email.from?.address || '').trim().toLowerCase();
+                const fromDomain = emailUtils.getDomain(fromEmail).toLowerCase();
 
-		if (filterList.length === 0) {
-			return true;
-		}
-
-		const fromEmail = (email.from?.address || '')
-			.trim()
-			.toLowerCase();
-
-		const fromDomain = emailUtils
-			.getDomain(fromEmail)
-			.toLowerCase();
-
-		return filterList.some(
-			item => item === fromEmail || item === fromDomain
-		);
-	}
+                return filterList.some(item => item === fromEmail || item === fromDomain);
+        }
 };
 
 export default aiService;
